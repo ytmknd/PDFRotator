@@ -1,0 +1,384 @@
+    <title>PDF Rotator</title>
+    <!-- pdf-lib ライブラリを読み込み -->
+    <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+    <!-- PDF.js ライブラリを読み込み -->
+    <script src="https://unpkg.com/pdfjs-dist@2.16.105/build/pdf.min.js"></script>
+    <style>
+        body {
+            font-family: "Helvetica Neue", Arial, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #f5f5f7;
+            margin: 0;
+            color: #333;
+            padding: 20px;
+        }
+        .container {
+            background-color: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            text-align: center;
+            max-width: 800px;
+            width: 100%;
+            margin-bottom: 2rem;
+        }
+        h1 {
+            margin-bottom: 1.5rem;
+            font-size: 1.5rem;
+            color: #1d1d1f;
+        }
+        .controls {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+            align-items: center;
+        }
+        .file-input-wrapper {
+            width: 100%;
+            max-width: 400px;
+        }
+        .drop-zone {
+            border: 2px dashed #d2d2d7;
+            border-radius: 12px;
+            padding: 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+            background-color: #fafafa;
+        }
+        .drop-zone:hover, .drop-zone.dragover {
+            border-color: #0071e3;
+            background-color: #f0f8ff;
+        }
+        .drop-zone p {
+            margin: 0;
+            color: #666;
+            font-weight: 500;
+        }
+        .btn-group {
+            display: flex;
+            gap: 1rem;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+        button {
+            padding: 0.8rem 1.5rem;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: 500;
+            transition: background-color 0.2s;
+            min-width: 120px;
+        }
+        .btn-cw {
+            background-color: #0071e3;
+            color: white;
+        }
+        .btn-cw:hover {
+            background-color: #0077ed;
+        }
+        .btn-ccw {
+            background-color: #e8e8ed;
+            color: #1d1d1f;
+        }
+        .btn-ccw:hover {
+            background-color: #d2d2d7;
+        }
+        .btn-download {
+            background-color: #34c759;
+            color: white;
+        }
+        .btn-download:hover {
+            background-color: #30b753;
+        }
+        .btn-download:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        #status {
+            margin-top: 1rem;
+            font-size: 0.9rem;
+            min-height: 1.2em;
+        }
+        .loading { color: #0071e3; }
+        .error { color: #ff3b30; }
+        .success { color: #34c759; }
+
+        /* プレビューエリアのスタイル */
+        #preview-container {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+            gap: 20px;
+            width: 100%;
+            max-width: 1200px;
+            margin-top: 20px;
+        }
+        .page-wrapper {
+            background: white;
+            padding: 10px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+        .page-number {
+            margin-bottom: 10px;
+            font-weight: bold;
+            color: #666;
+        }
+        .canvas-container {
+            position: relative;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            /* overflow: hidden; を削除して回転時のはみ出し切れを防止 */
+            transition: width 0.3s ease, height 0.3s ease;
+        }
+        canvas {
+            /* max-width: 100%; を削除して、親コンテナサイズ変更時の意図しないリサイズを防止 */
+            transition: transform 0.3s ease;
+            transform-origin: center center;
+            box-shadow: 0 0 4px rgba(0,0,0,0.1); /* ページの境界を見やすくする */
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>PDF 回転ツール</h1>
+        <div class="controls">
+            <div class="file-input-wrapper">
+                <div id="drop-zone" class="drop-zone">
+                    <p>PDFファイルをここにドラッグ＆ドロップ<br>またはクリックして選択</p>
+                    <input type="file" id="pdf-file" accept=".pdf" style="display: none;">
+                </div>
+            </div>
+            
+            <div class="btn-group">
+                <button class="btn-ccw" onclick="rotatePreview(-90)">反時計回り ↺</button>
+                <button class="btn-cw" onclick="rotatePreview(90)">時計回り ↻</button>
+            </div>
+
+            <button id="download-btn" class="btn-download" onclick="downloadRotatedPdf()" disabled>回転してダウンロード</button>
+        </div>
+
+        <div id="status"></div>
+    </div>
+
+    <div id="preview-container"></div>
+
+    <script>
+        // PDF.jsのワーカー設定
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://unpkg.com/pdfjs-dist@2.16.105/build/pdf.worker.min.js';
+
+        let currentPdfBytes = null;
+        let currentRotation = 0; // 現在の回転角度 (0, 90, 180, 270...)
+        let fileName = "";
+        const MAX_PREVIEW_SIZE = 250; // プレビュー画像の最大サイズ（ピクセル）
+
+        const dropZone = document.getElementById('drop-zone');
+        const fileInput = document.getElementById('pdf-file');
+
+        // クリックでファイル選択
+        dropZone.addEventListener('click', () => fileInput.click());
+
+        // ドラッグ＆ドロップイベント
+        dropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            dropZone.classList.add('dragover');
+        });
+
+        dropZone.addEventListener('dragleave', () => {
+            dropZone.classList.remove('dragover');
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files.length > 0) {
+                handleFile(e.dataTransfer.files[0]);
+            }
+        });
+
+        // ファイル選択イベント
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) {
+                handleFile(e.target.files[0]);
+            }
+        });
+
+        async function handleFile(file) {
+            if (!file) return;
+            if (file.type !== 'application/pdf') {
+                updateStatus('PDFファイルを選択してください。', 'error');
+                return;
+            }
+
+            fileName = file.name;
+            currentRotation = 0;
+            updateStatus('PDFを読み込み中...', 'loading');
+            document.getElementById('preview-container').innerHTML = '';
+            document.getElementById('download-btn').disabled = true;
+
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                currentPdfBytes = arrayBuffer;
+
+                // プレビュー生成
+                await renderPreview(arrayBuffer);
+                
+                document.getElementById('download-btn').disabled = false;
+                updateStatus('プレビューを表示しました。回転ボタンで向きを調整してください。', 'success');
+            } catch (error) {
+                console.error(error);
+                updateStatus('エラーが発生しました: ' + error.message, 'error');
+            }
+        }
+
+        async function renderPreview(arrayBuffer) {
+            const loadingTask = pdfjsLib.getDocument(arrayBuffer);
+            const pdf = await loadingTask.promise;
+            const container = document.getElementById('preview-container');
+
+            for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                
+                // プレビューサイズを制限するためのスケール計算
+                const unscaledViewport = page.getViewport({ scale: 1 });
+                const scale = Math.min(
+                    MAX_PREVIEW_SIZE / unscaledViewport.width, 
+                    MAX_PREVIEW_SIZE / unscaledViewport.height
+                );
+                
+                const viewport = page.getViewport({ scale: scale });
+
+                const wrapper = document.createElement('div');
+                wrapper.className = 'page-wrapper';
+                
+                const pageNum = document.createElement('div');
+                pageNum.className = 'page-number';
+                pageNum.textContent = `Page ${i}`;
+                
+                const canvasContainer = document.createElement('div');
+                canvasContainer.className = 'canvas-container';
+                
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                
+                // データ属性に元のサイズを保存
+                canvas.dataset.orgWidth = viewport.width;
+                canvas.dataset.orgHeight = viewport.height;
+
+                await page.render({
+                    canvasContext: context,
+                    viewport: viewport
+                }).promise;
+
+                canvasContainer.appendChild(canvas);
+                wrapper.appendChild(pageNum);
+                wrapper.appendChild(canvasContainer);
+                container.appendChild(wrapper);
+            }
+            
+            // 初期表示の回転適用（0度）
+            applyVisualRotation();
+        }
+
+
+        function rotatePreview(angle) {
+            if (!currentPdfBytes) return;
+            
+            currentRotation = (currentRotation + angle) % 360;
+            // 負の値を正規化
+            if (currentRotation < 0) currentRotation += 360;
+            
+            applyVisualRotation();
+        }
+
+        function applyVisualRotation() {
+            const canvases = document.querySelectorAll('#preview-container canvas');
+            
+            canvases.forEach(canvas => {
+                // CSS Transformで回転
+                canvas.style.transform = `rotate(${currentRotation}deg)`;
+                
+                // 親コンテナのサイズ調整
+                // 90度, 270度のときは幅と高さを入れ替える必要があるように見えるが、
+                // CSS transformはレイアウトフロー上のサイズを変えないため、
+                // 親要素のサイズを明示的に変更して余白を確保する必要がある。
+                
+                const orgWidth = parseFloat(canvas.dataset.orgWidth);
+                const orgHeight = parseFloat(canvas.dataset.orgHeight);
+                const container = canvas.parentElement;
+
+                if (currentRotation === 90 || currentRotation === 270) {
+                    // 縦横が入れ替わる
+                    // canvasは回転して表示されるが、DOM上の占有領域は元のまま。
+                    // そこで、親コンテナのサイズを「回転後のcanvasのバウンディングボックス」に合わせる必要があるが、
+                    // 単純なCSS transformでは難しい。
+                    // ここでは簡易的に、margin等で調整するアプローチをとる。
+                    
+                    // 一番確実なのは、コンテナのwidth/heightを回転後のサイズに設定すること。
+                    container.style.width = `${orgHeight}px`;
+                    container.style.height = `${orgWidth}px`;
+                } else {
+                    container.style.width = `${orgWidth}px`;
+                    container.style.height = `${orgHeight}px`;
+                }
+            });
+        }
+
+        async function downloadRotatedPdf() {
+            if (!currentPdfBytes) return;
+            
+            updateStatus('PDFを作成中...', 'loading');
+            
+            try {
+                const pdfDoc = await PDFLib.PDFDocument.load(currentPdfBytes);
+                const pages = pdfDoc.getPages();
+                
+                pages.forEach(page => {
+                    const currentAngle = page.getRotation().angle;
+                    page.setRotation(PDFLib.degrees(currentAngle + currentRotation));
+                });
+
+                const pdfBytes = await pdfDoc.save();
+                download(pdfBytes, `rotated_${fileName}`, "application/pdf");
+                
+                updateStatus('ダウンロードを開始しました。', 'success');
+            } catch (error) {
+                console.error(error);
+                updateStatus('作成エラー: ' + error.message, 'error');
+            }
+        }
+
+        function updateStatus(msg, type) {
+            const el = document.getElementById('status');
+            el.textContent = msg;
+            el.className = type;
+        }
+
+        function download(data, filename, type) {
+            const blob = new Blob([data], {type: type});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(function() {
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);  
+            }, 0); 
+        }
+    </script>
+</body>
+</html>
+
